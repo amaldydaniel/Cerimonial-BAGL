@@ -51,14 +51,14 @@ window.CerimonialPWA = (function () {
       badge.className =
         'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#132F5B] text-emerald-300 border border-[#20457E]';
       dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
-      label.textContent = 'Offline Pronto';
-      badge.title = 'Conectado — Aplicativo preparado para operar offline sem internet';
+      label.textContent = 'Rede online';
+      badge.title = 'Rede disponível — sincronização indicada separadamente';
     } else {
       badge.className =
         'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/50';
       dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
-      label.textContent = 'Modo Offline';
-      badge.title = 'Sem internet — Operando 100% localmente via Cache PWA e IndexedDB';
+      label.textContent = 'Sem rede';
+      badge.title = 'Sem rede — dados offline ainda em desenvolvimento';
     }
   }
 
@@ -201,7 +201,7 @@ window.CerimonialPWA = (function () {
       updateConnectionStatusUI();
       if (window.showToast) {
         window.showToast(
-          'Modo Offline ativo: Carômetro, Presenças, PDF e Nominata funcionando localmente.',
+          'Sem rede. O acesso aos dados offline ainda não está habilitado.',
           'warning'
         );
       }
