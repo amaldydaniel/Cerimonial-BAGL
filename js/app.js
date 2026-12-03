@@ -1926,9 +1926,6 @@
     updateCounters();
     renderCards();
     window.CerimonialNominata.renderNominata(state);
-    // Aplicativo exclusivamente online: não registra Service Worker.
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.getRegistrations().then(regs => regs.forEach(r => r.unregister())).catch(() => {});
-    }
+    window.CerimonialPWA?.initPWA();
   });
 })();
