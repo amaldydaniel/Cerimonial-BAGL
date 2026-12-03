@@ -165,7 +165,7 @@
   
   #stat-manual {display:none !important;}
   /* Homologação enxuta: somente carômetro online, presenças e nominata */
-  #btn-add-manual, #btn-export-backup, #btn-import-backup, #btn-open-modal-reset, #btn-quick-confirm-preset, #btn-install-pwa, #pwa-connection-badge {display:none !important;}
+  #btn-add-manual, #btn-export-backup, #btn-import-backup, #btn-open-modal-reset, #btn-quick-confirm-preset {display:none !important;}
 </style>
 </head>
 <body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col antialiased selection:bg-amber-200">
@@ -243,9 +243,9 @@
 
       <!-- Quick Reset, Backup, PDF Import, PWA Status & Settings -->
       <div class="flex items-center gap-1.5 sm:gap-2 py-1.5">
-        <span id="pwa-connection-badge" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#132F5B] text-emerald-300 border border-[#20457E]" title="Conectado — Aplicativo preparado para operar offline sem internet">
+        <span id="pwa-connection-badge" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#132F5B] text-emerald-300 border border-[#20457E]" title="Estado da conexão de rede">
           <span id="pwa-connection-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-          <span id="pwa-connection-label">Offline Pronto</span>
+          <span id="pwa-connection-label">Verificando rede</span>
         </span>
 
         <button id="btn-install-pwa" class="hidden bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold transition px-2.5 py-1 rounded shadow-sm text-[11px] flex items-center gap-1" title="Instalar aplicativo Cerimonial Militar neste dispositivo">
