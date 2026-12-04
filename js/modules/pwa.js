@@ -39,26 +39,38 @@ window.CerimonialPWA = (function () {
   /**
    * Atualiza o indicador visual de conectividade (Online / Modo Offline Ativo)
    */
-  function updateConnectionStatusUI() {
+  function updateConnectionStatusUI(opts = {}) {
     const badge = document.getElementById('pwa-connection-badge');
     const dot = document.getElementById('pwa-connection-dot');
     const label = document.getElementById('pwa-connection-label');
     if (!badge || !dot || !label) return;
 
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+    const offlineReady =
+      typeof opts.offlineReady === 'boolean'
+        ? opts.offlineReady
+        : !!(window.CerimonialSync && window.CerimonialSync.canOperate && window.CerimonialSync.canOperate());
+    const pendingCount =
+      typeof opts.pendingCount === 'number'
+        ? opts.pendingCount
+        : (window.CerimonialSync && window.CerimonialSync.getPendingCount ? window.CerimonialSync.getPendingCount() : 0);
 
     if (isOnline) {
       badge.className =
         'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#132F5B] text-emerald-300 border border-[#20457E]';
       dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
-      label.textContent = 'Offline Pronto';
-      badge.title = 'Conectado — Aplicativo preparado para operar offline sem internet';
+      label.textContent = pendingCount > 0 ? `Rede online (${pendingCount} pend.)` : 'Rede online';
+      badge.title = 'Rede disponível — sincronização indicada separadamente';
     } else {
       badge.className =
         'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/50';
       dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
-      label.textContent = 'Modo Offline';
-      badge.title = 'Sem internet — Operando 100% localmente via Cache PWA e IndexedDB';
+      label.textContent = offlineReady
+        ? (pendingCount > 0 ? `Offline (${pendingCount} pend.)` : 'Modo Offline')
+        : 'Sem rede';
+      badge.title = offlineReady
+        ? 'Sem rede — alterações salvas localmente neste dispositivo'
+        : 'Sem rede — faça login online para preparar o acesso offline';
     }
   }
 
@@ -185,6 +197,27 @@ window.CerimonialPWA = (function () {
   }
 
   /**
+   * Verifica se o aplicativo já está rodando em modo instalado (standalone)
+   */
+  function isRunningStandalone() {
+    if (typeof window === 'undefined') return false;
+    const standaloneMedia =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(display-mode: standalone)').matches;
+    const iosStandalone = typeof window.navigator !== 'undefined' && window.navigator.standalone === true;
+    return !!(standaloneMedia || iosStandalone);
+  }
+
+  /**
+   * Verifica se há atualização do Service Worker sem interromper o operador
+   */
+  function checkForUpdatesSilently() {
+    if (swRegistration && typeof swRegistration.update === 'function' && navigator.onLine !== false) {
+      swRegistration.update().catch(() => {});
+    }
+  }
+
+  /**
    * Inicializa os controles e eventos de PWA na interface
    */
   function initPWA() {
@@ -192,6 +225,7 @@ window.CerimonialPWA = (function () {
 
     window.addEventListener('online', () => {
       updateConnectionStatusUI();
+      checkForUpdatesSilently();
       if (window.showToast) {
         window.showToast('Conexão restabelecida.', 'success');
       }
@@ -200,16 +234,30 @@ window.CerimonialPWA = (function () {
     window.addEventListener('offline', () => {
       updateConnectionStatusUI();
       if (window.showToast) {
+        const ready = !!(window.CerimonialSync && window.CerimonialSync.canOperate && window.CerimonialSync.canOperate());
         window.showToast(
-          'Modo Offline ativo: Carômetro, Presenças, PDF e Nominata funcionando localmente.',
+          ready
+            ? 'Sem rede. Modo offline ativo — suas alterações serão salvas neste dispositivo.'
+            : 'Sem rede. Conecte-se à internet para fazer login.',
           'warning'
         );
       }
     });
 
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        checkForUpdatesSilently();
+      }
+    });
+
     const btnInstall = document.getElementById('btn-install-pwa');
+    if (btnInstall && isRunningStandalone()) {
+      btnInstall.classList.add('hidden');
+    }
+
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
+      if (isRunningStandalone()) return;
       deferredInstallPrompt = e;
       if (btnInstall) {
         btnInstall.classList.remove('hidden');

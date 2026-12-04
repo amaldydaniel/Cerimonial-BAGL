@@ -10,7 +10,7 @@
   <meta name="application-name" content="Cerimonial Militar">
   <meta name="description" content="Sistema de Controle de Presença de Autoridades (Carômetro) e Geração de Nominata Oficial — Sistema Multiunidades (BAGL).">
   <title>Cerimonial Militar — Carômetro & Nominata Oficial</title>
-  <!-- Manifest desabilitado somente nesta homologação local -->
+  <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" sizes="192x192" href="assets/img/icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="assets/img/icon-180.png">
   <script src="assets/libs/tailwind.min.js"></script>
@@ -164,8 +164,8 @@
     }
   
   #stat-manual {display:none !important;}
-  /* Homologação enxuta: somente carômetro online, presenças e nominata */
-  #btn-add-manual, #btn-export-backup, #btn-import-backup, #btn-open-modal-reset, #btn-quick-confirm-preset, #btn-install-pwa, #pwa-connection-badge {display:none !important;}
+  /* Homologação enxuta: carômetro, avulsos, presenças e nominata */
+  #btn-export-backup, #btn-import-backup, #btn-open-modal-reset, #btn-quick-confirm-preset {display:none !important;}
 </style>
 </head>
 <body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col antialiased selection:bg-amber-200">
@@ -243,9 +243,9 @@
 
       <!-- Quick Reset, Backup, PDF Import, PWA Status & Settings -->
       <div class="flex items-center gap-1.5 sm:gap-2 py-1.5">
-        <span id="pwa-connection-badge" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#132F5B] text-emerald-300 border border-[#20457E]" title="Conectado — Aplicativo preparado para operar offline sem internet">
+        <span id="pwa-connection-badge" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#132F5B] text-emerald-300 border border-[#20457E]" title="Estado da conexão de rede">
           <span id="pwa-connection-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
-          <span id="pwa-connection-label">Offline Pronto</span>
+          <span id="pwa-connection-label">Verificando rede</span>
         </span>
 
         <button id="btn-install-pwa" class="hidden bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold transition px-2.5 py-1 rounded shadow-sm text-[11px] flex items-center gap-1" title="Instalar aplicativo Cerimonial Militar neste dispositivo">
@@ -332,6 +332,24 @@
         </button>
         <button type="button" id="btn-pwa-apply-update" class="px-3 py-1 rounded bg-[#0B1D3A] hover:bg-[#162E54] text-white font-bold shadow transition">
           Atualizar Agora
+        </button>
+      </div>
+    </div>
+
+    <!-- BANNER DE SINCRONIZAÇÃO OFFLINE, PDF PENDENTE E CONFLITOS -->
+    <div id="pwa-offline-sync-banner" class="hidden no-print bg-sky-950 text-sky-100 px-4 sm:px-6 py-2 text-xs flex flex-wrap items-center justify-between gap-2 border-t border-sky-700">
+      <div class="flex items-center gap-2">
+        <span id="pwa-offline-sync-text">Sincronização pendente.</span>
+      </div>
+      <div class="flex items-center gap-2 ml-auto">
+        <button type="button" id="btn-pwa-sync-now" class="hidden px-3 py-1 rounded bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold shadow transition">
+          Sincronizar agora
+        </button>
+        <button type="button" id="btn-pwa-publish-pending" class="hidden px-3 py-1 rounded bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 font-bold shadow transition">
+          Publicar Carômetro Pendente
+        </button>
+        <button type="button" id="btn-pwa-resolve-conflict" class="hidden px-3 py-1 rounded bg-rose-500 hover:bg-rose-400 text-white font-bold shadow transition">
+          Atualizar com servidor
         </button>
       </div>
     </div>
@@ -1137,6 +1155,7 @@
   <script src="js/utils/photo-utils.js"></script>
   <script src="js/utils/rank-parser.js"></script>
   <script src="js/core/db.js"></script>
+  <script src="js/modules/offline.js"></script>
   <script src="js/modules/nominata.js"></script>
   <script src="js/modules/pdf-importer.js"></script>
   <script src="js/modules/pwa.js"></script>
