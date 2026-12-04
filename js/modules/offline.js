@@ -424,6 +424,96 @@ window.CerimonialOffline = (function () {
     });
   }
 
+  async function enqueueManualUpsert(scope, params, now = Date.now()) {
+    assertScope(scope);
+    if (!params || !params.item || !params.item.id) {
+      throw new Error('Operação de autoridade avulsa inválida.');
+    }
+    const entityId = String(params.item.id).trim();
+    const ceremonyId = String(params.ceremonyId || '').trim();
+
+    return withStore([STORE_QUEUE], 'readwrite', async (tx, setOut) => {
+      const store = tx.objectStore(STORE_QUEUE);
+      const existingOps = (await reqToPromise(store.index('by_scope').getAll(scope))) || [];
+
+      for (const old of existingOps) {
+        if (
+          old.entityId === entityId &&
+          (old.type === 'manual_upsert' || old.type === 'manual_delete') &&
+          (old.status === 'pending' || old.status === 'failed')
+        ) {
+          store.delete(old.operationId);
+        }
+      }
+
+      const op = {
+        operationId: generateId('mup'),
+        scope,
+        ceremonyId,
+        entityId,
+        type: 'manual_upsert',
+        payload: { item: params.item },
+        baseVersion: params.baseVersion !== undefined && params.baseVersion !== null ? String(params.baseVersion) : null,
+        baseStructureVersion:
+          params.baseStructureVersion !== undefined && params.baseStructureVersion !== null
+            ? String(params.baseStructureVersion)
+            : null,
+        createdAt: now,
+        updatedAt: now,
+        status: 'pending',
+        retryCount: 0,
+        lastError: null
+      };
+      store.put(op);
+      setOut(op);
+    });
+  }
+
+  async function enqueueManualDelete(scope, params, now = Date.now()) {
+    assertScope(scope);
+    if (!params || !params.entityId) {
+      throw new Error('ID obrigatório para exclusão de autoridade avulsa.');
+    }
+    const entityId = String(params.entityId).trim();
+    const ceremonyId = String(params.ceremonyId || '').trim();
+
+    return withStore([STORE_QUEUE], 'readwrite', async (tx, setOut) => {
+      const store = tx.objectStore(STORE_QUEUE);
+      const existingOps = (await reqToPromise(store.index('by_scope').getAll(scope))) || [];
+
+      for (const old of existingOps) {
+        if (
+          old.entityId === entityId &&
+          (old.type === 'manual_upsert' || old.type === 'presence_set' || old.type === 'manual_delete') &&
+          (old.status === 'pending' || old.status === 'failed')
+        ) {
+          store.delete(old.operationId);
+        }
+      }
+
+      const op = {
+        operationId: generateId('mdel'),
+        scope,
+        ceremonyId,
+        entityId,
+        type: 'manual_delete',
+        payload: {},
+        baseVersion: params.baseVersion !== undefined && params.baseVersion !== null ? String(params.baseVersion) : null,
+        baseStructureVersion:
+          params.baseStructureVersion !== undefined && params.baseStructureVersion !== null
+            ? String(params.baseStructureVersion)
+            : null,
+        createdAt: now,
+        updatedAt: now,
+        status: 'pending',
+        retryCount: 0,
+        lastError: null
+      };
+      store.put(op);
+      setOut(op);
+    });
+  }
+
   async function updateQueueOperation(operationId, patch, now = Date.now()) {
     if (!operationId) return null;
     return withStore([STORE_QUEUE], 'readwrite', async (tx, setOut) => {
@@ -494,6 +584,8 @@ window.CerimonialOffline = (function () {
     purgeExpiredCeremonies,
     listQueue,
     enqueuePresence,
+    enqueueManualUpsert,
+    enqueueManualDelete,
     updateQueueOperation,
     removeQueueOperation,
     clearQueue,

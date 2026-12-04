@@ -285,14 +285,18 @@ Deno.serve(async (req: Request) => {
       }
       return reply({ok:true},200,origin);
     }
-    if(['read','version','presences','toggle','upload','clear'].includes(action)) {
+    if(['read','version','presences','toggle','upload','clear','upsert_manual','delete_manual'].includes(action)) {
       if(mine.role!=='unit')return reply({error:'Painel exclusivo da unidade'},403,origin);
       if(action==='upload'&&(!Array.isArray(body.items)||body.items.length>2000||
           JSON.stringify(body.items).length>14000000))
         return reply({error:'Carômetro inválido'},413,origin);
+      if(action==='upsert_manual'&&(!body.item||typeof body.item!=='object'||Array.isArray(body.item)||
+          JSON.stringify(body.item).length>500000))
+        return reply({error:'Autoridade avulsa inválida'},413,origin);
       const result=await rpc(action,{p_actor:user.id,p_authority:body.id??null,
         p_present:typeof body.present==='boolean'?body.present:null,
-        p_items:action==='upload'?body.items:null,p_name:action==='upload'?body.name:null});
+        p_items:action==='upload'?body.items:(action==='upsert_manual'?body.item:null),
+        p_name:action==='upload'?body.name:null});
       return reply(result,200,origin);
     }
     return reply({error:'Ação inválida'},400,origin);

@@ -129,6 +129,20 @@ function createMockFetch() {
       serverStructure++;
       return ok({ count: serverItems.length, version: serverVersion });
     }
+    if (body.action === 'upsert_manual') {
+      const idx = serverItems.findIndex((it) => it.id === body.item.id);
+      if (idx >= 0) serverItems[idx] = structuredClone(body.item);
+      else serverItems.push(structuredClone(body.item));
+      serverVersion++;
+      serverStructure++;
+      return ok({ ok: true, id: body.item.id, version: serverVersion, structure_version: serverStructure });
+    }
+    if (body.action === 'delete_manual') {
+      serverItems = serverItems.filter((it) => it.id !== body.id);
+      serverVersion++;
+      serverStructure++;
+      return ok({ ok: true, deleted: true, version: serverVersion, structure_version: serverStructure });
+    }
     return { ok: false, status: 400, json: async () => ({ error: 'unknown' }) };
   };
 }
@@ -256,4 +270,34 @@ assert.equal(Sync.hasPendingPublish(), true, 'PDF offline deve ficar marcado com
 assert.equal(appState.authorities.length, 1);
 assert.equal(appState.authorities[0].war_name, 'NOVO');
 
-console.log('OK: Todos os testes de integração (offline, fila, conflito estrutural, avulsos e PDF offline) passaram!');
+// 6. Confirmar publicação do PDF pendente e testar sincronização de autoridade avulsa (online + offline)
+serverOnline = true;
+sandbox.navigator.onLine = true;
+await Sync.login('BAGL', 'senha-teste');
+await Sync.confirmPublishPendingCarometro();
+assert.equal(Sync.hasPendingPublish(), false, 'Publicação pendente deve ser concluída após confirmação');
+
+const avulsoSync = {
+  id: 'avulso-sync-1',
+  order: 1.5,
+  war_name: 'CONVIDADO',
+  full_name: 'CONVIDADO SINCRONIZADO',
+  present: true,
+  isManual: true
+};
+appState.authorities.push(avulsoSync);
+await Sync.upsertManualAuthority(avulsoSync);
+assert.ok(serverItems.some((it) => it.id === 'avulso-sync-1'), 'Avulso online deve ser enviado ao servidor');
+
+// Exclusão de avulso offline -> sincroniza ao voltar online
+serverOnline = false;
+sandbox.navigator.onLine = false;
+await Sync.deleteManualAuthority('avulso-sync-1');
+assert.equal(Sync.getPendingCount(), 1, 'Exclusão offline de avulso deve entrar na fila');
+
+serverOnline = true;
+sandbox.navigator.onLine = true;
+await Sync.flushQueue();
+assert.ok(!serverItems.some((it) => it.id === 'avulso-sync-1'), 'Avulso excluído offline deve ser removido no servidor ao reconectar');
+
+console.log('OK: Todos os testes de integração (offline, fila, conflito estrutural, avulsos sincronizados e PDF offline) passaram!');

@@ -211,9 +211,16 @@
   }
 
   function mergeWithManualItems(serverItems, manualItems) {
-    const cleanServer = Array.isArray(serverItems) ? serverItems : [];
-    const cleanManual = Array.isArray(manualItems) ? manualItems : [];
-    const combined = [...cleanServer, ...cleanManual];
+    const byId = new Map();
+    for (const it of Array.isArray(serverItems) ? serverItems : []) {
+      if (it && it.id !== undefined) byId.set(String(it.id), it);
+    }
+    for (const it of Array.isArray(manualItems) ? manualItems : []) {
+      if (it && it.id !== undefined && !byId.has(String(it.id))) {
+        byId.set(String(it.id), it);
+      }
+    }
+    const combined = [...byId.values()];
     return window.CerimonialNominata
       ? window.CerimonialNominata.getSortedAuthorities(combined)
       : combined;
@@ -222,21 +229,23 @@
   function overlayPendingQueueOnItems(items, queueOps) {
     if (!Array.isArray(items) || !Array.isArray(queueOps) || queueOps.length === 0) return items;
     const byId = new Map();
+    for (const it of items) {
+      if (it && it.id !== undefined) byId.set(String(it.id), { ...it });
+    }
     for (const op of queueOps) {
-      if (op.type === 'presence_set' && op.status !== 'conflict') {
-        byId.set(String(op.entityId), op.payload);
+      if (op.status === 'conflict') continue;
+      if (op.type === 'manual_upsert' && op.payload && op.payload.item) {
+        byId.set(String(op.entityId), { ...op.payload.item, isManual: true, _pendingSync: true });
+      } else if (op.type === 'manual_delete') {
+        byId.delete(String(op.entityId));
+      } else if (op.type === 'presence_set' && byId.has(String(op.entityId))) {
+        const cur = byId.get(String(op.entityId));
+        cur.present = !!op.payload.present;
+        cur.checkedTime = cur.present ? (op.payload.checkedTime || cur.checkedTime || formatNowHHMM()) : null;
+        cur._pendingSync = true;
       }
     }
-    return items.map((it) => {
-      const pending = byId.get(String(it.id));
-      if (!pending) return it;
-      return {
-        ...it,
-        present: !!pending.present,
-        checkedTime: pending.present ? (pending.checkedTime || it.checkedTime || formatNowHHMM()) : null,
-        _pendingSync: true
-      };
-    });
+    return [...byId.values()];
   }
 
   async function persistLocalSnapshot(overrides = {}) {
@@ -475,8 +484,8 @@
 
   function applyPresences(items) {
     if (!Array.isArray(items) || !app || !Array.isArray(app.authorities)) return false;
-    const serverAuthorities = app.authorities.filter((a) => !a.isManual);
-    if (items.length !== serverAuthorities.length) {
+    const syncedAuthorities = app.authorities.filter((a) => !a._pendingSync);
+    if (items.length !== app.authorities.length && items.length !== syncedAuthorities.length) {
       return false;
     }
 
@@ -492,21 +501,22 @@
       validatedMap.set(id, { present: isPresent, checkedTime: cleanTime });
     }
 
-    for (let i = 0; i < serverAuthorities.length; i++) {
-      const auth = serverAuthorities[i];
+    for (let i = 0; i < syncedAuthorities.length; i++) {
+      const auth = syncedAuthorities[i];
       if (!auth || !validatedMap.has(String(auth.id))) return false;
     }
 
-    for (let i = 0; i < serverAuthorities.length; i++) {
-      const a = serverAuthorities[i];
-      if (a._pendingSync) continue; // não sobrescreve pendência local aguardando envio
+    for (let i = 0; i < app.authorities.length; i++) {
+      const a = app.authorities[i];
+      if (a._pendingSync) continue;
       const validated = validatedMap.get(String(a.id));
+      if (!validated) continue;
       a.present = validated.present;
       a.checkedTime = validated.checkedTime;
     }
 
     redraw();
-    setClearVisible(serverAuthorities.length > 0);
+    setClearVisible(app.authorities.length > 0);
     persistLocalSnapshot();
     updateStatusDisplay();
     return true;
@@ -564,6 +574,7 @@
 
       for (const op of toProcess) {
         if (
+          op.type === 'presence_set' &&
           serverStructure !== null &&
           op.baseStructureVersion !== null &&
           serverStructure !== String(op.baseStructureVersion)
@@ -583,9 +594,12 @@
               id: op.entityId,
               present: !!op.payload.present
             });
+          } else if (op.type === 'manual_upsert' && op.payload && op.payload.item) {
+            await request('upsert_manual', { item: op.payload.item });
+          } else if (op.type === 'manual_delete') {
+            await request('delete_manual', { id: op.entityId });
           }
           await off.removeQueueOperation(op.operationId);
-          // Limpa flag local de pendência no item
           if (app && Array.isArray(app.authorities)) {
             const target = app.authorities.find((a) => String(a.id) === String(op.entityId));
             if (target) delete target._pendingSync;
@@ -626,8 +640,8 @@
 
       await refreshPendingSummary();
       if (synced > 0) {
-        await refresh(true, false);
-        toast(`Sincronização concluída: ${synced} presença(s) confirmada(s) no servidor.`, 'success');
+        await refresh(true, true);
+        toast(`Sincronização concluída: ${synced} alteração(ões) confirmada(s) no servidor.`, 'success');
       }
       if (conflicts > 0) {
         toast(`Atenção: ${conflicts} alteração(ões) em conflito precisam de decisão.`, 'warning');
@@ -1088,6 +1102,102 @@
     return true;
   }
 
+  async function upsertManualAuthority(item) {
+    if (!canOperate() || !item || !item.id) return false;
+    recordUserActivity();
+    const { _pendingSync, ...cleanItem } = item;
+    cleanItem.isManual = true;
+
+    const off = Offline();
+    if (isOffline || !connected || !session || pendingPublishData || navigator.onLine === false) {
+      item._pendingSync = true;
+      if (off && currentScope) {
+        await off.enqueueManualUpsert(currentScope, {
+          ceremonyId: currentCeremonyId || '',
+          item: cleanItem,
+          baseVersion: version !== -1 ? String(version) : null,
+          baseStructureVersion: structureVersion !== -1 ? String(structureVersion) : null
+        });
+      }
+      await persistLocalSnapshot();
+      await refreshPendingSummary();
+      return true;
+    }
+
+    try {
+      await request('upsert_manual', { item: cleanItem });
+      delete item._pendingSync;
+      await refresh(true, true);
+      return true;
+    } catch (err) {
+      if (isNetworkError(err)) {
+        isOffline = true;
+        item._pendingSync = true;
+        if (off && currentScope) {
+          await off.enqueueManualUpsert(currentScope, {
+            ceremonyId: currentCeremonyId || '',
+            item: cleanItem,
+            baseVersion: version !== -1 ? String(version) : null,
+            baseStructureVersion: structureVersion !== -1 ? String(structureVersion) : null
+          });
+        }
+        await persistLocalSnapshot();
+        await refreshPendingSummary();
+        toast('Autoridade avulsa salva neste dispositivo (aguardando conexão).', 'warning');
+        return true;
+      }
+      // Fallback compatível caso a Edge Function ainda não tenha sido atualizada no Supabase
+      await persistLocalSnapshot();
+      console.warn('[CerimonialSync] upsert_manual indisponível no servidor, mantido localmente:', err.message);
+      return false;
+    }
+  }
+
+  async function deleteManualAuthority(entityId) {
+    if (!canOperate() || !entityId) return false;
+    recordUserActivity();
+    const cleanId = String(entityId);
+    const off = Offline();
+
+    if (isOffline || !connected || !session || pendingPublishData || navigator.onLine === false) {
+      if (off && currentScope) {
+        await off.enqueueManualDelete(currentScope, {
+          ceremonyId: currentCeremonyId || '',
+          entityId: cleanId,
+          baseVersion: version !== -1 ? String(version) : null,
+          baseStructureVersion: structureVersion !== -1 ? String(structureVersion) : null
+        });
+      }
+      await persistLocalSnapshot();
+      await refreshPendingSummary();
+      return true;
+    }
+
+    try {
+      await request('delete_manual', { id: cleanId });
+      await refresh(true, true);
+      return true;
+    } catch (err) {
+      if (isNetworkError(err)) {
+        isOffline = true;
+        if (off && currentScope) {
+          await off.enqueueManualDelete(currentScope, {
+            ceremonyId: currentCeremonyId || '',
+            entityId: cleanId,
+            baseVersion: version !== -1 ? String(version) : null,
+            baseStructureVersion: structureVersion !== -1 ? String(structureVersion) : null
+          });
+        }
+        await persistLocalSnapshot();
+        await refreshPendingSummary();
+        return true;
+      }
+      await persistLocalSnapshot();
+      console.warn('[CerimonialSync] delete_manual indisponível no servidor, removido localmente:', err.message);
+      return false;
+    }
+  }
+
   async function presence(item) {
     if (!canOperate()) {
       toast('Faça login para registrar presenças.', 'warning');
@@ -1095,16 +1205,6 @@
     }
 
     recordUserActivity();
-
-    // Autoridade avulsa: sempre persistida localmente sem chamar endpoint do servidor
-    if (item.isManual) {
-      const nextPresent = !item.present;
-      item.present = nextPresent;
-      item.checkedTime = nextPresent ? formatNowHHMM() : null;
-      redraw();
-      await saveManualAuthorities();
-      return true;
-    }
 
     const itemId = String(item.id);
     if (pendingPresenceRequests.has(itemId)) return false;
@@ -1117,12 +1217,29 @@
       // Se offline, sem token de rede, ou há PDF offline pendente de publicação: salva na fila local
       if (isOffline || !connected || !session || pendingPublishData || navigator.onLine === false) {
         isOffline = navigator.onLine === false || !connected || isOffline;
+        if (item.isManual) {
+          item.present = desiredPresent;
+          item.checkedTime = desiredTime;
+          redraw();
+          return await upsertManualAuthority(item);
+        }
         return await enqueueOfflinePresence(item, desiredPresent, desiredTime);
       }
 
-      await request('toggle', { id: item.id, present: desiredPresent });
-      await refresh(true, false);
-      return true;
+      try {
+        await request('toggle', { id: item.id, present: desiredPresent });
+        await refresh(true, false);
+        return true;
+      } catch (toggleErr) {
+        // Se for autoridade avulsa recém-criada que ainda não existia no servidor, sincroniza via upsert_manual
+        if (item.isManual && !isNetworkError(toggleErr) && toggleErr.status !== 401) {
+          item.present = desiredPresent;
+          item.checkedTime = desiredTime;
+          redraw();
+          return await upsertManualAuthority(item);
+        }
+        throw toggleErr;
+      }
     } catch (e) {
       if (e.status === 401) {
         // Salva a alteração localmente para não perder o clique e pede login
@@ -1516,6 +1633,8 @@
     refresh,
     flushQueue,
     saveManualAuthorities,
+    upsertManualAuthority,
+    deleteManualAuthority,
     confirmPublishPendingCarometro,
     resolveConflictsByReloadingServer,
     canOperate,

@@ -377,10 +377,14 @@
     if (modalDelete) modalDelete.classList.add('hidden');
 
     try {
-      if (!window.CerimonialSync || !(window.CerimonialSync.canOperate && window.CerimonialSync.canOperate())) {
-        await window.CerimonialDB.deleteAuthorityFromIndexedDB(idToDelete);
+      if (window.CerimonialSync && typeof window.CerimonialSync.deleteManualAuthority === 'function' && removed && removed.isManual) {
+        await window.CerimonialSync.deleteManualAuthority(idToDelete);
+      } else {
+        if (!window.CerimonialSync || !(window.CerimonialSync.canOperate && window.CerimonialSync.canOperate())) {
+          await window.CerimonialDB.deleteAuthorityFromIndexedDB(idToDelete);
+        }
+        await persistState();
       }
-      await persistState();
       renderCards();
       window.CerimonialNominata.renderNominata(state);
       window.showToast(
@@ -1702,7 +1706,11 @@
 
         state.authorities = window.CerimonialNominata.getSortedAuthorities(state.authorities);
 
-        await persistState();
+        if (item.isManual && window.CerimonialSync && typeof window.CerimonialSync.upsertManualAuthority === 'function') {
+          await window.CerimonialSync.upsertManualAuthority(item);
+        } else {
+          await persistState();
+        }
         closeAuthorityModal();
         renderCards();
         window.CerimonialNominata.renderNominata(state);
@@ -1739,7 +1747,11 @@
       state.authorities.push(newAuth);
       state.authorities = window.CerimonialNominata.getSortedAuthorities(state.authorities);
 
-      await persistState();
+      if (window.CerimonialSync && typeof window.CerimonialSync.upsertManualAuthority === 'function') {
+        await window.CerimonialSync.upsertManualAuthority(newAuth);
+      } else {
+        await persistState();
+      }
       closeAuthorityModal();
       renderCards();
       window.CerimonialNominata.renderNominata(state);
@@ -1963,7 +1975,11 @@
     dragged.subOrder = orderInfo.subOrder;
 
     state.authorities = window.CerimonialNominata.getSortedAuthorities(state.authorities);
-    await persistState();
+    if (window.CerimonialSync && typeof window.CerimonialSync.upsertManualAuthority === 'function') {
+      await window.CerimonialSync.upsertManualAuthority(dragged);
+    } else {
+      await persistState();
+    }
     renderCards();
     window.CerimonialNominata.renderNominata(state);
     window.showToast(
