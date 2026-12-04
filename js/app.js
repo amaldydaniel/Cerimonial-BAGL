@@ -166,10 +166,13 @@
 
   const pendingCardIds = new Set();
 
+  let suppressClickUntil = 0;
+
   /**
    * Alterna a confirmação de presença da autoridade com proteção contra cliques repetidos
    */
   window.togglePresence = async function (id) {
+    if (Date.now() < suppressClickUntil) return;
     const authId = String(id);
     if (pendingCardIds.has(authId)) return;
 
@@ -1970,12 +1973,15 @@
   }
 
   /**
-   * Drag & Drop universal (Mouse + Toque) exclusivo para reposicionar autoridades avulsas (borda laranja)
+   * Drag & Drop universal (Mouse + Toque) exclusivo para reposicionar autoridades avulsas (borda laranja).
+   * Permite clicar e arrastar em QUALQUER parte do cartão laranja (ou pela alça ⋮⋮ Arrastar no toque).
+   * Cliques rápidos (< 8px de movimento) continuam alternando presença normalmente.
    */
   function setupManualDragAndDrop() {
     const container = document.getElementById('cards-container');
     if (!container) return;
 
+    let pendingDrag = null;
     let activeDrag = null;
 
     function clearDropIndicators() {
@@ -1986,6 +1992,7 @@
     }
 
     function cleanupDrag() {
+      pendingDrag = null;
       if (!activeDrag) return;
       if (activeDrag.ghost && activeDrag.ghost.parentNode) {
         activeDrag.ghost.parentNode.removeChild(activeDrag.ghost);
@@ -1993,54 +2000,82 @@
       if (activeDrag.sourceCard) {
         activeDrag.sourceCard.style.opacity = '';
       }
+      document.body.style.userSelect = '';
       clearDropIndicators();
       activeDrag = null;
     }
 
-    container.addEventListener('pointerdown', (e) => {
-      const handle = e.target && e.target.closest ? e.target.closest('[data-drag-handle="true"]') : null;
-      if (!handle) return;
-      const card = handle.closest('[data-authority-id]');
-      if (!card || card.dataset.isManual !== 'true') return;
-
-      e.preventDefault();
-      e.stopPropagation();
-
-      const authId = card.dataset.authorityId;
-      const rect = card.getBoundingClientRect();
-
+    function activateDrag(dragInfo, clientX, clientY) {
+      const { authId, sourceCard } = dragInfo;
       const ghost = document.createElement('div');
-      ghost.textContent = `⋮⋮ Movendo: ${(card.querySelector('.font-black')?.textContent || 'Autoridade Avulsa').trim()}`;
+      ghost.textContent = `⋮⋮ Movendo: ${(sourceCard.querySelector('.font-black')?.textContent || 'Autoridade Avulsa').trim()}`;
       ghost.style.cssText =
         'position:fixed;z-index:9999;pointer-events:none;padding:8px 14px;border-radius:10px;background:#f97316;color:#fff;font-weight:700;font-size:12px;box-shadow:0 12px 28px rgba(0,0,0,0.35);border:2px solid #fff7ed;transform:translate(-50%,-50%);white-space:nowrap;';
-      ghost.style.left = `${e.clientX}px`;
-      ghost.style.top = `${e.clientY}px`;
+      ghost.style.left = `${clientX}px`;
+      ghost.style.top = `${clientY}px`;
       document.body.appendChild(ghost);
 
-      card.style.opacity = '0.45';
+      sourceCard.style.opacity = '0.45';
+      document.body.style.userSelect = 'none';
+
       activeDrag = {
         authId,
-        sourceCard: card,
+        sourceCard,
         ghost,
         targetId: null,
-        placement: 'after',
+        placement: 'after'
+      };
+    }
+
+    container.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+      const targetEl = e.target;
+      if (!targetEl || !targetEl.closest) return;
+
+      // Não inicia arraste ao clicar nos botões Editar / Excluir
+      if (targetEl.closest('button') && !targetEl.closest('[data-drag-handle="true"]')) return;
+
+      const card = targetEl.closest('[data-authority-id][data-is-manual="true"]');
+      if (!card) return;
+
+      const startedFromHandle = !!targetEl.closest('[data-drag-handle="true"]');
+      if (startedFromHandle) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+
+      pendingDrag = {
+        authId: card.dataset.authorityId,
+        sourceCard: card,
         startX: e.clientX,
         startY: e.clientY,
-        pointerId: e.pointerId,
-        rect
+        startedFromHandle
       };
 
-      try {
-        handle.setPointerCapture(e.pointerId);
-      } catch (_) {}
+      if (startedFromHandle) {
+        activateDrag(pendingDrag, e.clientX, e.clientY);
+        pendingDrag = null;
+      }
     });
 
     window.addEventListener('pointermove', (e) => {
+      if (pendingDrag && !activeDrag) {
+        const dist = Math.hypot(e.clientX - pendingDrag.startX, e.clientY - pendingDrag.startY);
+        if (dist >= 8) {
+          activateDrag(pendingDrag, e.clientX, e.clientY);
+          pendingDrag = null;
+        } else {
+          return;
+        }
+      }
+
       if (!activeDrag) return;
+      if (e.cancelable) e.preventDefault();
+
       activeDrag.ghost.style.left = `${e.clientX}px`;
       activeDrag.ghost.style.top = `${e.clientY}px`;
 
-      // Auto-scroll suave próximo às bordas da tela (útil em celulares e listas longas)
+      // Auto-scroll suave próximo às bordas da tela
       const edge = 70;
       if (e.clientY < edge) window.scrollBy(0, -14);
       else if (e.clientY > window.innerHeight - edge) window.scrollBy(0, 14);
@@ -2051,21 +2086,37 @@
       clearDropIndicators();
       if (targetCard && targetCard.dataset.authorityId !== activeDrag.authId) {
         const tRect = targetCard.getBoundingClientRect();
-        const isBefore = e.clientY < tRect.top + tRect.height / 2;
+        const isSingleCol = window.innerWidth < 640;
+        const isBefore = isSingleCol
+          ? e.clientY < tRect.top + tRect.height / 2
+          : e.clientX < tRect.left + tRect.width / 2;
+
         activeDrag.targetId = targetCard.dataset.authorityId;
         activeDrag.placement = isBefore ? 'before' : 'after';
         targetCard.setAttribute('data-drop-indicator', activeDrag.placement);
-        targetCard.style.boxShadow = isBefore
-          ? '0 -4px 0 0 #f97316, 0 0 0 2px rgba(249,115,22,0.5)'
-          : '0 4px 0 0 #f97316, 0 0 0 2px rgba(249,115,22,0.5)';
+
+        if (isSingleCol) {
+          targetCard.style.boxShadow = isBefore
+            ? '0 -5px 0 0 #f97316, 0 0 0 2px rgba(249,115,22,0.55)'
+            : '0 5px 0 0 #f97316, 0 0 0 2px rgba(249,115,22,0.55)';
+        } else {
+          targetCard.style.boxShadow = isBefore
+            ? '-5px 0 0 0 #f97316, 0 0 0 2px rgba(249,115,22,0.55)'
+            : '5px 0 0 0 #f97316, 0 0 0 2px rgba(249,115,22,0.55)';
+        }
       } else {
         activeDrag.targetId = null;
       }
-    });
+    }, { passive: false });
 
     window.addEventListener('pointerup', async () => {
+      if (pendingDrag && !activeDrag) {
+        pendingDrag = null;
+        return;
+      }
       if (!activeDrag) return;
       const { authId, targetId, placement } = activeDrag;
+      suppressClickUntil = Date.now() + 350;
       cleanupDrag();
       if (targetId && targetId !== authId) {
         await reorderManualAuthority(authId, targetId, placement);
