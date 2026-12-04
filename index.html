@@ -164,8 +164,8 @@
     }
   
   #stat-manual {display:none !important;}
-  /* Homologação enxuta: somente carômetro online, presenças e nominata */
-  #btn-add-manual, #btn-export-backup, #btn-import-backup, #btn-open-modal-reset, #btn-quick-confirm-preset {display:none !important;}
+  /* Homologação enxuta: carômetro, avulsos, presenças e nominata */
+  #btn-export-backup, #btn-import-backup, #btn-open-modal-reset, #btn-quick-confirm-preset {display:none !important;}
 </style>
 </head>
 <body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col antialiased selection:bg-amber-200">
@@ -332,6 +332,24 @@
         </button>
         <button type="button" id="btn-pwa-apply-update" class="px-3 py-1 rounded bg-[#0B1D3A] hover:bg-[#162E54] text-white font-bold shadow transition">
           Atualizar Agora
+        </button>
+      </div>
+    </div>
+
+    <!-- BANNER DE SINCRONIZAÇÃO OFFLINE, PDF PENDENTE E CONFLITOS -->
+    <div id="pwa-offline-sync-banner" class="hidden no-print bg-sky-950 text-sky-100 px-4 sm:px-6 py-2 text-xs flex flex-wrap items-center justify-between gap-2 border-t border-sky-700">
+      <div class="flex items-center gap-2">
+        <span id="pwa-offline-sync-text">Sincronização pendente.</span>
+      </div>
+      <div class="flex items-center gap-2 ml-auto">
+        <button type="button" id="btn-pwa-sync-now" class="hidden px-3 py-1 rounded bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold shadow transition">
+          Sincronizar agora
+        </button>
+        <button type="button" id="btn-pwa-publish-pending" class="hidden px-3 py-1 rounded bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 font-bold shadow transition">
+          Publicar Carômetro Pendente
+        </button>
+        <button type="button" id="btn-pwa-resolve-conflict" class="hidden px-3 py-1 rounded bg-rose-500 hover:bg-rose-400 text-white font-bold shadow transition">
+          Atualizar com servidor
         </button>
       </div>
     </div>
@@ -1137,6 +1155,7 @@
   <script src="js/utils/photo-utils.js"></script>
   <script src="js/utils/rank-parser.js"></script>
   <script src="js/core/db.js"></script>
+  <script src="js/modules/offline.js"></script>
   <script src="js/modules/nominata.js"></script>
   <script src="js/modules/pdf-importer.js"></script>
   <script src="js/modules/pwa.js"></script>

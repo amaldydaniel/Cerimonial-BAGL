@@ -143,11 +143,15 @@
   }
 
   /**
-   * Salva o estado completo no IndexedDB + espelho
+   * Salva o estado local (isolado por unidade via CerimonialSync/Offline + compatibilidade legada)
    */
   async function persistState() {
     updateCounters();
     try {
+      if (window.CerimonialSync && typeof window.CerimonialSync.canOperate === 'function' && window.CerimonialSync.canOperate()) {
+        await window.CerimonialSync.saveManualAuthorities();
+        return;
+      }
       await window.CerimonialDB.saveState(
         state.authorities,
         state.manualCounter,
@@ -171,7 +175,7 @@
 
     const item = state.authorities.find((a) => String(a.id) === authId);
     if (!item) return;
-    if (!window.CerimonialSync || !window.CerimonialSync.isConnected()) {
+    if (!window.CerimonialSync || !(window.CerimonialSync.canOperate ? window.CerimonialSync.canOperate() : window.CerimonialSync.isConnected())) {
       window.showToast('Faça login para registrar presenças.', 'warning');
       return;
     }
@@ -242,7 +246,7 @@
       if (typeof event.preventDefault === 'function') event.preventDefault();
     }
 
-    const item = state.authorities.find((a) => a.id === id);
+    const item = state.authorities.find((a) => String(a.id) === String(id));
     if (!item) return;
 
     state.editingAuthorityId = item.id;
@@ -324,7 +328,7 @@
       if (typeof event.preventDefault === 'function') event.preventDefault();
     }
 
-    const item = state.authorities.find((a) => a.id === id);
+    const item = state.authorities.find((a) => String(a.id) === String(id));
     if (!item) return;
 
     state.pendingDeleteAuthorityId = item.id;
@@ -349,7 +353,7 @@
     const idToDelete = state.pendingDeleteAuthorityId;
     if (idToDelete === null || typeof idToDelete === 'undefined') return;
 
-    const index = state.authorities.findIndex((a) => a.id === idToDelete);
+    const index = state.authorities.findIndex((a) => String(a.id) === String(idToDelete));
     if (index === -1) {
       state.pendingDeleteAuthorityId = null;
       const modalDelete = document.getElementById('modal-confirm-delete');
@@ -370,7 +374,9 @@
     if (modalDelete) modalDelete.classList.add('hidden');
 
     try {
-      await window.CerimonialDB.deleteAuthorityFromIndexedDB(idToDelete);
+      if (!window.CerimonialSync || !(window.CerimonialSync.canOperate && window.CerimonialSync.canOperate())) {
+        await window.CerimonialDB.deleteAuthorityFromIndexedDB(idToDelete);
+      }
       await persistState();
       renderCards();
       window.CerimonialNominata.renderNominata(state);
@@ -535,9 +541,14 @@
           photo: imageSafe(rawItem.photo)
         };
         const isPres = item.present;
-        const cardBg = isPres
-          ? 'bg-emerald-50/90 border-emerald-500 shadow-md ring-2 ring-emerald-500/20'
-          : 'bg-white border-slate-200 hover:border-slate-300 shadow-sm';
+        const isManual = !!item.isManual;
+        const cardBg = isManual
+          ? (isPres
+              ? 'bg-emerald-50/90 border-2 border-orange-500 shadow-md ring-2 ring-orange-400/50'
+              : 'bg-orange-50/70 border-2 border-orange-500 hover:border-orange-600 shadow-md ring-2 ring-orange-400/40')
+          : (isPres
+              ? 'bg-emerald-50/90 border-emerald-500 shadow-md ring-2 ring-emerald-500/20'
+              : 'bg-white border-slate-200 hover:border-slate-300 shadow-sm');
 
         const photoHtml = item.photo
           ? `<img src="${item.photo}" alt="${item.war_name || item.full_name}" class="w-full h-full object-cover object-top" loading="lazy">`
@@ -546,22 +557,39 @@
              </div>`;
 
         const orderLabel = formatOrderBadge(item);
+        const pendingBadge = rawItem._pendingSync
+          ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300" title="Salvo localmente neste dispositivo; aguardando sincronização">Local</span>`
+          : '';
+        const dragHandleHtml = isManual
+          ? `<button type="button" data-drag-handle="true" data-authority-id="${item.id}" onclick="event.stopPropagation()" style="touch-action:none;" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-500 hover:bg-orange-600 text-white text-[10px] font-bold cursor-grab active:cursor-grabbing shadow-sm select-none" title="Arraste para reposicionar esta autoridade nova na ordem de precedência">⋮⋮ Arrastar</button>`
+          : '';
+        const manualActionsHtml = isManual
+          ? `<div class="flex items-center gap-1" onclick="event.stopPropagation()">
+               <button type="button" onclick="openEditAuthorityModal(this.dataset.id, event)" data-id="${item.id}" class="px-1.5 py-0.5 rounded bg-orange-100 hover:bg-orange-200 text-orange-900 text-[10px] font-semibold border border-orange-300">Editar</button>
+               <button type="button" onclick="openDeleteAuthorityModal(this.dataset.id, event)" data-id="${item.id}" class="px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] font-semibold border border-rose-200">Excluir</button>
+             </div>`
+          : '';
 
         return `
           <div 
             onclick="togglePresence(this.dataset.authorityId)" 
             data-authority-id="${item.id}"
             data-authority-order="${item.order}"
+            data-is-manual="${isManual ? 'true' : 'false'}"
             class="card-tap-scale cursor-pointer select-none rounded-xl border p-3 flex flex-col justify-between transition-all duration-150 ${cardBg} relative overflow-hidden group"
           >
             <!-- Precedence Number Badge + Status -->
-            <div class="flex items-center justify-between mb-2">
-              <span class="inline-flex items-center gap-1 font-mono font-bold text-xs px-2 py-0.5 rounded-full ${isPres ? 'bg-emerald-200 text-emerald-950 font-black' : 'bg-[#0B1D3A] text-amber-300'}">
-                <span>${orderLabel}</span>
-                ${item.isManual ? '<span class="text-[9px] uppercase tracking-wider text-amber-300 font-sans">• Avulso</span>' : ''}
-              </span>
+            <div class="flex items-center justify-between gap-1 mb-2">
+              <div class="flex items-center gap-1 flex-wrap">
+                <span class="inline-flex items-center gap-1 font-mono font-bold text-xs px-2 py-0.5 rounded-full ${isManual ? 'bg-orange-500 text-white' : (isPres ? 'bg-emerald-200 text-emerald-950 font-black' : 'bg-[#0B1D3A] text-amber-300')}">
+                  <span>${orderLabel}</span>
+                  ${isManual ? '<span class="text-[9px] uppercase tracking-wider text-orange-50 font-sans">• Avulso</span>' : ''}
+                </span>
+                ${dragHandleHtml}
+              </div>
 
               <div class="flex items-center gap-1">
+                ${pendingBadge}
                 ${
                   isPres
                     ? `
@@ -584,7 +612,7 @@
             <!-- Card Body: Photo + Info -->
             <div class="flex items-start gap-3">
               <!-- Photo Box -->
-              <div class="w-16 h-20 sm:w-18 sm:h-22 rounded-lg border border-slate-300 overflow-hidden bg-slate-100 flex-shrink-0 shadow-inner relative">
+              <div class="w-16 h-20 sm:w-18 sm:h-22 rounded-lg border ${isManual ? 'border-orange-400' : 'border-slate-300'} overflow-hidden bg-slate-100 flex-shrink-0 shadow-inner relative">
                 ${photoHtml}
                 ${
                   isPres
@@ -620,9 +648,10 @@
               </div>
             </div>
 
-            <!-- Registro de chegada: o cartão inteiro alterna presença no servidor -->
+            <!-- Registro de chegada: o cartão inteiro alterna presença -->
             <div class="mt-2.5 pt-2 border-t border-black/5 flex items-center justify-between text-[11px] gap-1">
               <span data-card-status-text class="text-slate-500 truncate">${item.checkedTime ? `Chegada: ${item.checkedTime}` : 'Toque para marcar presença'}</span>
+              ${manualActionsHtml}
             </div>
 
           </div>
@@ -673,7 +702,7 @@
    */
   function computePrecedencePosition(posChoice, refAuthorityId, rawAfterOrderNumber, excludeId = null) {
     const others = window.CerimonialNominata.getSortedAuthorities(
-      state.authorities.filter((a) => a.id !== excludeId)
+      state.authorities.filter((a) => String(a.id) !== String(excludeId))
     );
 
     if (others.length === 0) {
@@ -1642,7 +1671,7 @@
 
       // MODO EDIÇÃO
       if (state.editingAuthorityId !== null) {
-        const item = state.authorities.find((a) => a.id === state.editingAuthorityId);
+        const item = state.authorities.find((a) => String(a.id) === String(state.editingAuthorityId));
         if (!item) {
           closeAuthorityModal();
           return;
@@ -1678,12 +1707,11 @@
         return;
       }
 
-      // MODO INCLUSÃO MANUAL (AVULSO)
+      // MODO INCLUSÃO MANUAL (AVULSO) — sempre entra ao final por padrão (ou na posição escolhida)
       state.manualCounter++;
-      const maxExistingId = Math.max(...state.authorities.map((a) => Number(a.id) || 0), 1000);
-      const newId = Math.max(1000 + state.manualCounter, maxExistingId + 1);
+      const newId = `avulso-${Date.now()}-${state.manualCounter}`;
 
-      const orderInfo = computePrecedencePosition(posChoice, refAuthId, rawAfterVal, null);
+      const orderInfo = computePrecedencePosition(posChoice || 'end', refAuthId, rawAfterVal, null);
 
       const newAuth = {
         id: newId,
@@ -1726,7 +1754,8 @@
 
     if (btnImportPdf && inputImportPdf) {
       btnImportPdf.addEventListener('click', () => {
-        if (!window.CerimonialSync || !window.CerimonialSync.isConnected()) {
+        const allowed = window.CerimonialSync && (window.CerimonialSync.canOperate ? window.CerimonialSync.canOperate() : window.CerimonialSync.isConnected());
+        if (!allowed) {
           window.showToast('Faça login para importar carômetro.', 'warning'); return;
         }
         inputImportPdf.value = '';
@@ -1860,7 +1889,8 @@
     if (btnProceedReplace && modalConfirmReplace) {
       btnProceedReplace.addEventListener('click', () => {
         if (!state.pdfReview) return;
-        if (!window.CerimonialSync || !window.CerimonialSync.isConnected()) {
+        const allowed = window.CerimonialSync && (window.CerimonialSync.canOperate ? window.CerimonialSync.canOperate() : window.CerimonialSync.isConnected());
+        if (!allowed) {
           window.showToast('Faça login antes de importar o carômetro.', 'warning');
           return;
         }
@@ -1873,7 +1903,12 @@
         state.pdfReview.eventName = String((inputReviewEventName && inputReviewEventName.value)
             || state.pdfReview.eventName || 'CERIMONIAL').trim();
         if (replaceSummaryEl) {
-          replaceSummaryEl.textContent = `${validItems.length} autoridades serão disponibilizadas para todos os operadores conectados. O carômetro anterior será substituído e as presenças começarão desmarcadas.`;
+          const isOfflineNow = navigator.onLine === false || (window.CerimonialSync.isOffline && window.CerimonialSync.isOffline()) || !window.CerimonialSync.isConnected();
+          const pendingCnt = window.CerimonialSync.getPendingCount ? window.CerimonialSync.getPendingCount() : 0;
+          const pendingWarn = pendingCnt > 0 ? ` ATENÇÃO: há ${pendingCnt} presença(s) pendente(s) da cerimônia anterior que serão descartadas ao substituir.` : '';
+          replaceSummaryEl.textContent = isOfflineNow
+            ? `${validItems.length} autoridades serão salvas OFFLINE neste dispositivo. As presenças começarão desmarcadas e você poderá publicar para a unidade quando a conexão retornar.${pendingWarn}`
+            : `${validItems.length} autoridades serão disponibilizadas para todos os operadores conectados. O carômetro anterior será substituído e as presenças começarão desmarcadas.${pendingWarn}`;
         }
         modalConfirmReplace.classList.remove('hidden');
       });
@@ -1888,9 +1923,10 @@
           String(it.full_name || it.war_name || '').trim().length > 0);
         btnExecuteFinalReplace.disabled = true;
         const previousLabel = btnExecuteFinalReplace.textContent;
-        btnExecuteFinalReplace.textContent = 'Enviando ao servidor...';
+        const isOfflineNow = navigator.onLine === false || (window.CerimonialSync.isOffline && window.CerimonialSync.isOffline()) || !window.CerimonialSync.isConnected();
+        btnExecuteFinalReplace.textContent = isOfflineNow ? 'Salvando localmente...' : 'Enviando ao servidor...';
         try {
-          await window.CerimonialSync.publish(validItems, state.pdfReview.eventName);
+          await window.CerimonialSync.publish(validItems, state.pdfReview.eventName, state.pdfReview.filename || '');
           state.filter = 'all';
           state.searchQuery = '';
           state.pdfReview = null;
@@ -1910,12 +1946,142 @@
 
   }
 
+  /**
+   * Reposiciona uma autoridade avulsa (nova) na ordem de precedência via arrastar e soltar
+   */
+  async function reorderManualAuthority(draggedId, targetId, placement) {
+    const dragged = state.authorities.find((a) => String(a.id) === String(draggedId) && a.isManual);
+    if (!dragged || String(draggedId) === String(targetId)) return;
+
+    const posChoice = placement === 'before' ? 'before_id' : 'after_id';
+    const orderInfo = computePrecedencePosition(posChoice, targetId, NaN, dragged.id);
+    dragged.order = orderInfo.order;
+    dragged.insertedAfterOrder = orderInfo.insertedAfterOrder;
+    dragged.subOrder = orderInfo.subOrder;
+
+    state.authorities = window.CerimonialNominata.getSortedAuthorities(state.authorities);
+    await persistState();
+    renderCards();
+    window.CerimonialNominata.renderNominata(state);
+    window.showToast(
+      `Posição de ${dragged.war_name || dragged.full_name} atualizada (${formatOrderBadge(dragged)})!`,
+      'success'
+    );
+  }
+
+  /**
+   * Drag & Drop universal (Mouse + Toque) exclusivo para reposicionar autoridades avulsas (borda laranja)
+   */
+  function setupManualDragAndDrop() {
+    const container = document.getElementById('cards-container');
+    if (!container) return;
+
+    let activeDrag = null;
+
+    function clearDropIndicators() {
+      container.querySelectorAll('[data-drop-indicator]').forEach((el) => {
+        el.removeAttribute('data-drop-indicator');
+        el.style.boxShadow = '';
+      });
+    }
+
+    function cleanupDrag() {
+      if (!activeDrag) return;
+      if (activeDrag.ghost && activeDrag.ghost.parentNode) {
+        activeDrag.ghost.parentNode.removeChild(activeDrag.ghost);
+      }
+      if (activeDrag.sourceCard) {
+        activeDrag.sourceCard.style.opacity = '';
+      }
+      clearDropIndicators();
+      activeDrag = null;
+    }
+
+    container.addEventListener('pointerdown', (e) => {
+      const handle = e.target && e.target.closest ? e.target.closest('[data-drag-handle="true"]') : null;
+      if (!handle) return;
+      const card = handle.closest('[data-authority-id]');
+      if (!card || card.dataset.isManual !== 'true') return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const authId = card.dataset.authorityId;
+      const rect = card.getBoundingClientRect();
+
+      const ghost = document.createElement('div');
+      ghost.textContent = `⋮⋮ Movendo: ${(card.querySelector('.font-black')?.textContent || 'Autoridade Avulsa').trim()}`;
+      ghost.style.cssText =
+        'position:fixed;z-index:9999;pointer-events:none;padding:8px 14px;border-radius:10px;background:#f97316;color:#fff;font-weight:700;font-size:12px;box-shadow:0 12px 28px rgba(0,0,0,0.35);border:2px solid #fff7ed;transform:translate(-50%,-50%);white-space:nowrap;';
+      ghost.style.left = `${e.clientX}px`;
+      ghost.style.top = `${e.clientY}px`;
+      document.body.appendChild(ghost);
+
+      card.style.opacity = '0.45';
+      activeDrag = {
+        authId,
+        sourceCard: card,
+        ghost,
+        targetId: null,
+        placement: 'after',
+        startX: e.clientX,
+        startY: e.clientY,
+        pointerId: e.pointerId,
+        rect
+      };
+
+      try {
+        handle.setPointerCapture(e.pointerId);
+      } catch (_) {}
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!activeDrag) return;
+      activeDrag.ghost.style.left = `${e.clientX}px`;
+      activeDrag.ghost.style.top = `${e.clientY}px`;
+
+      // Auto-scroll suave próximo às bordas da tela (útil em celulares e listas longas)
+      const edge = 70;
+      if (e.clientY < edge) window.scrollBy(0, -14);
+      else if (e.clientY > window.innerHeight - edge) window.scrollBy(0, 14);
+
+      const elUnder = document.elementFromPoint(e.clientX, e.clientY);
+      const targetCard = elUnder && elUnder.closest ? elUnder.closest('#cards-container [data-authority-id]') : null;
+
+      clearDropIndicators();
+      if (targetCard && targetCard.dataset.authorityId !== activeDrag.authId) {
+        const tRect = targetCard.getBoundingClientRect();
+        const isBefore = e.clientY < tRect.top + tRect.height / 2;
+        activeDrag.targetId = targetCard.dataset.authorityId;
+        activeDrag.placement = isBefore ? 'before' : 'after';
+        targetCard.setAttribute('data-drop-indicator', activeDrag.placement);
+        targetCard.style.boxShadow = isBefore
+          ? '0 -4px 0 0 #f97316, 0 0 0 2px rgba(249,115,22,0.5)'
+          : '0 4px 0 0 #f97316, 0 0 0 2px rgba(249,115,22,0.5)';
+      } else {
+        activeDrag.targetId = null;
+      }
+    });
+
+    window.addEventListener('pointerup', async () => {
+      if (!activeDrag) return;
+      const { authId, targetId, placement } = activeDrag;
+      cleanupDrag();
+      if (targetId && targetId !== authId) {
+        await reorderManualAuthority(authId, targetId, placement);
+      }
+    });
+
+    window.addEventListener('pointercancel', cleanupDrag);
+  }
+
   // Inicialização da aplicação
   window.addEventListener('DOMContentLoaded', async () => {
-    // Nenhum dado local é carregado: a lista vem exclusivamente do Supabase após login.
+    // Nenhum dado local é carregado diretamente aqui: o CerimonialSync gerencia online e offline isolado por unidade.
     state.authorities = [];
 
     setupEvents();
+    setupManualDragAndDrop();
     if (window.CerimonialSync) {
   window.CerimonialSync.init(state, () => {
     updateCounters();
