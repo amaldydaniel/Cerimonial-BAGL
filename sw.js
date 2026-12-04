@@ -1,7 +1,7 @@
 // Cerimonial BAGL — Service Worker (Cache exclusivamente de recursos estáticos versionados)
 // NUNCA armazena respostas do Supabase, tokens, dados pessoais ou fotos de cerimônias.
 const CACHE_PREFIX = 'cerimonial-bagl-static-';
-const CACHE_VERSION = 'v2-20261203-drag2';
+const CACHE_VERSION = 'v2-20261203-sync-avulso';
 const CACHE = CACHE_PREFIX + CACHE_VERSION;
 
 const STATIC_ASSETS = [
