@@ -285,6 +285,43 @@ Deno.serve(async (req: Request) => {
       }
       return reply({ok:true},200,origin);
     }
+    // Edição estruturada: a RPC restringe o evento pela unidade autenticada e
+    // valida a structure_version para impedir sobrescritas entre operadores.
+    if(['edit_authority','delete_authority','reorder_authorities'].includes(action)) {
+      if(mine.role!=='unit') return reply({error:'Painel exclusivo da unidade'},403,origin);
+      const expected=Number(body.expectedStructureVersion);
+      if(!Number.isSafeInteger(expected)||expected<0)
+        return reply({error:'Atualize o carômetro antes de alterar autoridades.'},409,origin);
+      const operation=action==='edit_authority'?'edit':
+        action==='delete_authority'?'delete':'reorder';
+      const id=operation!=='reorder' ? body.id : null;
+      if(operation!=='reorder'&&(typeof id!=='string'||!id||id.length>128))
+        return reply({error:'Autoridade inválida'},400,origin);
+      if(operation==='edit'&&(!body.item||typeof body.item!=='object'||
+        Array.isArray(body.item)||JSON.stringify(body.item).length>500000))
+        return reply({error:'Dados de edição inválidos'},413,origin);
+      if((operation==='reorder'||body.ids!=null)&&
+        (!Array.isArray(body.ids)||body.ids.length>2000||
+        JSON.stringify(body.ids).length>300000||
+        body.ids.some((id:unknown)=>typeof id!=='string')))
+        return reply({error:'Ordem inválida'},400,origin);
+
+      const r=await fetch(ROOT+'/rest/v1/rpc/cerimonial_authority_manage',{
+        method:'POST',headers:authHeaders(SERVICE),
+        body:JSON.stringify({
+          p_actor:user.id,p_action:operation,p_id:id,
+          p_item:operation==='edit'?body.item:null,
+          p_ids:operation==='reorder'||body.ids!=null?body.ids:null,
+          p_expected_structure_version:expected
+        })
+      });
+      if(!r.ok) {
+        console.error('cerimonial-multi authority manage',operation,r.status);
+        return reply({error:'Não foi possível salvar a alteração. Atualize o carômetro e tente novamente.'},502,origin);
+      }
+      const result=await r.json();
+      return reply(result,result.conflict?409:result.missing?404:200,origin);
+    }
     if(['read','version','presences','toggle','upload','clear','upsert_manual','delete_manual'].includes(action)) {
       if(mine.role!=='unit')return reply({error:'Painel exclusivo da unidade'},403,origin);
       if(action==='upload'&&(!Array.isArray(body.items)||body.items.length>2000||
