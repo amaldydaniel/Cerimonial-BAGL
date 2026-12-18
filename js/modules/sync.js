@@ -1198,6 +1198,63 @@
     }
   }
 
+  // Edição estrutural compartilhada: exige conexão e nenhuma fila pendente.
+  // O modo offline anterior continua disponível para inclusão/edição de avulsos.
+  function canEditStructure() {
+    return canOperate() && connected && !isOffline && !!session &&
+      !pendingPublishData && pendingQueueCount === 0 && !hasConflict &&
+      navigator.onLine !== false;
+  }
+
+  async function manageAuthority(action, payload) {
+    if (!canEditStructure()) {
+      throw new Error('Para editar, mover ou excluir autoridades compartilhadas, conecte-se e sincronize as pendências.');
+    }
+    const expectedStructureVersion = Number(structureVersion);
+    if (!Number.isSafeInteger(expectedStructureVersion) || expectedStructureVersion < 0) {
+      throw new Error('Atualize o carômetro antes de alterar autoridades.');
+    }
+    recordUserActivity();
+    const result = await request(action, { ...payload, expectedStructureVersion });
+    if (!result || result.ok !== true) {
+      throw new Error(result?.error || 'Não foi possível concluir a alteração.');
+    }
+    // A confirmação do servidor precede qualquer alteração visual.
+    const updated = await request('read');
+    version = String(updated.version);
+    structureVersion = String(updated.structure_version);
+    await apply(updated);
+    return result;
+  }
+
+  async function updateAuthority(item, orderedIds = null) {
+    if (!item || !item.id) throw new Error('Autoridade inválida.');
+    const edited = {
+      full_name: String(item.full_name || ''),
+      war_name: String(item.war_name || ''),
+      rank_abbr: String(item.rank_abbr || ''),
+      full_rank: String(item.full_rank || ''),
+      cargo: String(item.cargo || ''),
+      treatment: String(item.treatment || ''),
+      photo: String(item.photo || '')
+    };
+    return manageAuthority('edit_authority', {
+      id: String(item.id), item: edited,
+      ids: orderedIds ? orderedIds.map(String) : null
+    });
+  }
+
+  async function deleteAuthority(id) {
+    return manageAuthority('delete_authority', { id: String(id) });
+  }
+
+  async function reorderAuthorities(orderedIds) {
+    if (!Array.isArray(orderedIds) || !orderedIds.length) {
+      throw new Error('Não há autoridades para movimentar.');
+    }
+    return manageAuthority('reorder_authorities', { ids: orderedIds.map(String) });
+  }
+
   async function presence(item) {
     if (!canOperate()) {
       toast('Faça login para registrar presenças.', 'warning');
@@ -1635,6 +1692,10 @@
     saveManualAuthorities,
     upsertManualAuthority,
     deleteManualAuthority,
+    canEditStructure,
+    updateAuthority,
+    deleteAuthority,
+    reorderAuthorities,
     confirmPublishPendingCarometro,
     resolveConflictsByReloadingServer,
     canOperate,
