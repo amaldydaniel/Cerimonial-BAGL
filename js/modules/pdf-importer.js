@@ -451,16 +451,24 @@ window.CerimonialPdfImporter = (function () {
       }
     }
 
-    // 4. Ordenar os blocos na sequência visual de leitura da página:
-    // Agrupar em faixas horizontais (tolerância Y de 32px para cartões na mesma linha da grade) e ordenar esquerda -> direita
-    blocks.sort((a, b) => {
-      if (Math.abs(a.y - b.y) <= 32) {
-        return a.x - b.x;
+    // 4. A precedência do carômetro é por coluna, não por linha.
+    // Agrupar pelos alinhamentos horizontais dos inícios dos cartões.
+    // A âncora fixa evita que pequenas diferenças acumulem entre colunas.
+    const columns = [];
+    const columnTolerance = 45;
+    for (const block of [...blocks].sort((a, b) => a.x - b.x || a.y - b.y)) {
+      const lastColumn = columns[columns.length - 1];
+      if (lastColumn && block.x - lastColumn.anchorX <= columnTolerance) {
+        lastColumn.blocks.push(block);
+      } else {
+        columns.push({ anchorX: block.x, blocks: [block] });
       }
-      return a.y - b.y;
-    });
+    }
 
-    return blocks;
+    // Cada coluna é lida integralmente de cima para baixo antes da próxima.
+    return columns.flatMap(column =>
+      column.blocks.sort((a, b) => a.y - b.y || a.x - b.x)
+    );
   }
 
   /**
