@@ -2056,32 +2056,21 @@
    * Reposiciona uma autoridade avulsa (nova) na ordem de precedência via arrastar e soltar
    */
   async function reorderManualAuthority(draggedId, targetId, placement) {
-    const dragged = state.authorities.find((a) => String(a.id) === String(draggedId) && a.isManual);
-    if (!dragged || String(draggedId) === String(targetId)) return;
-
-    const posChoice = placement === 'before' ? 'before_id' : 'after_id';
-    const orderInfo = computePrecedencePosition(posChoice, targetId, NaN, dragged.id);
-    dragged.order = orderInfo.order;
-    dragged.insertedAfterOrder = orderInfo.insertedAfterOrder;
-    dragged.subOrder = orderInfo.subOrder;
-
-    state.authorities = window.CerimonialNominata.getSortedAuthorities(state.authorities);
-    if (window.CerimonialSync && typeof window.CerimonialSync.upsertManualAuthority === 'function') {
-      await window.CerimonialSync.upsertManualAuthority(dragged);
-    } else {
-      await persistState();
+    const ordered = orderedAuthorities();
+    const remaining = ordered.filter((a) => String(a.id) !== String(draggedId));
+    const targetIndex = remaining.findIndex((a) => String(a.id) === String(targetId));
+    if (targetIndex < 0 || String(draggedId) === String(targetId)) return;
+    const newIndex = targetIndex + (placement === 'after' ? 1 : 0);
+    try {
+      await moveAuthorityToPosition(draggedId, newIndex + 1);
+    } catch (err) {
+      window.showToast(err.message || 'Não foi possível movimentar a autoridade.', 'error');
     }
-    renderCards();
-    window.CerimonialNominata.renderNominata(state);
-    window.showToast(
-      `Posição de ${dragged.war_name || dragged.full_name} atualizada (${formatOrderBadge(dragged)})!`,
-      'success'
-    );
   }
 
   /**
-   * Drag & Drop universal (Mouse + Toque) exclusivo para reposicionar autoridades avulsas (borda laranja).
-   * Permite clicar e arrastar em QUALQUER parte do cartão laranja (ou pela alça ⋮⋮ Arrastar no toque).
+   * Drag & Drop universal (mouse e toque) para autoridades importadas e avulsas.
+   * O arraste começa apenas na alça ⋮⋮ Mover, evitando marcação acidental de presença.
    * Cliques rápidos (< 8px de movimento) continuam alternando presença normalmente.
    */
   function setupManualDragAndDrop() {
@@ -2115,7 +2104,7 @@
     function activateDrag(dragInfo, clientX, clientY) {
       const { authId, sourceCard } = dragInfo;
       const ghost = document.createElement('div');
-      ghost.textContent = `⋮⋮ Movendo: ${(sourceCard.querySelector('.font-black')?.textContent || 'Autoridade Avulsa').trim()}`;
+      ghost.textContent = `⋮⋮ Movendo: ${(sourceCard.querySelector('.font-black')?.textContent || 'Autoridade').trim()}`;
       ghost.style.cssText =
         'position:fixed;z-index:9999;pointer-events:none;padding:8px 14px;border-radius:10px;background:#f97316;color:#fff;font-weight:700;font-size:12px;box-shadow:0 12px 28px rgba(0,0,0,0.35);border:2px solid #fff7ed;transform:translate(-50%,-50%);white-space:nowrap;';
       ghost.style.left = `${clientX}px`;
@@ -2139,13 +2128,12 @@
       const targetEl = e.target;
       if (!targetEl || !targetEl.closest) return;
 
-      // Não inicia arraste ao clicar nos botões Editar / Excluir
-      if (targetEl.closest('button') && !targetEl.closest('[data-drag-handle="true"]')) return;
-
-      const card = targetEl.closest('[data-authority-id][data-is-manual="true"]');
+      // Nunca arrastar pela área de presença nem pelos botões do menu.
+      const handle = targetEl.closest('[data-drag-handle="true"]');
+      if (!handle) return;
+      const card = handle.closest('[data-authority-id]');
       if (!card) return;
-
-      const startedFromHandle = !!targetEl.closest('[data-drag-handle="true"]');
+      const startedFromHandle = true;
       if (startedFromHandle) {
         e.preventDefault();
         e.stopPropagation();
