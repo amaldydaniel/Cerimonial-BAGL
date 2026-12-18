@@ -1,7 +1,7 @@
 // Cerimonial BAGL — Service Worker (Cache exclusivamente de recursos estáticos versionados)
 // NUNCA armazena respostas do Supabase, tokens, dados pessoais ou fotos de cerimônias.
 const CACHE_PREFIX = 'cerimonial-bagl-static-';
-const CACHE_VERSION = 'v2-20261203-sync-avulso';
+const CACHE_VERSION = 'v3-20261218-authority-actions';
 const CACHE = CACHE_PREFIX + CACHE_VERSION;
 
 const STATIC_ASSETS = [
@@ -35,9 +35,9 @@ const STATIC_ASSETS = [
   './js/modules/nominata.js',
   './js/modules/pdf-importer.js',
   './js/modules/pwa.js',
-  './js/modules/sync.js?v=gestor-20261029',
+  './js/modules/sync.js?v=actions-20261218',
   './js/modules/accounts.js?v=abas-20261029',
-  './js/app.js'
+  './js/app.js?v=actions-20261218'
 ];
 
 const allowedUrls = new Set(STATIC_ASSETS.map((p) => new URL(p, self.registration.scope).href));

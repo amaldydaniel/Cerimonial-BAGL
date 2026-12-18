@@ -243,6 +243,93 @@
   /**
    * Abre o modal de Edição para uma autoridade específica (sem alterar a presença!)
    */
+  // Menu de ações para todas as autoridades: não marca presença ao ser acionado.
+  window.toggleAuthorityMenu = function (button, event) {
+    if (event) { event.preventDefault(); event.stopPropagation(); }
+    const card = button.closest('[data-authority-id]');
+    const panel = card?.querySelector('[data-card-actions]');
+    if (!panel) return;
+    const willOpen = panel.classList.contains('hidden');
+    document.querySelectorAll('[data-card-actions]').forEach((el) => el.classList.add('hidden'));
+    document.querySelectorAll('#cards-container [data-authority-id]').forEach((el) => { el.style.zIndex = ''; });
+    if (willOpen) {
+      panel.classList.remove('hidden');
+      card.style.zIndex = '40';
+    }
+  };
+  document.addEventListener('click', (event) => {
+    if (event.target.closest('[data-authority-actions]')) return;
+    document.querySelectorAll('[data-card-actions]').forEach((el) => el.classList.add('hidden'));
+    document.querySelectorAll('#cards-container [data-authority-id]').forEach((el) => { el.style.zIndex = ''; });
+  });
+
+  function orderedAuthorities() {
+    return window.CerimonialNominata.getSortedAuthorities(state.authorities);
+  }
+
+  // Calcula a sequência completa sem alterar a lista local até confirmação do servidor.
+  async function moveAuthorityToPosition(id, position) {
+    const sorted = orderedAuthorities();
+    const oldIndex = sorted.findIndex((item) => String(item.id) === String(id));
+    if (oldIndex < 0) throw new Error('Autoridade não encontrada.');
+    if (!Number.isInteger(position) || position < 1 || position > sorted.length) {
+      throw new Error('Informe uma posição entre 1 e ' + sorted.length + '.');
+    }
+    const newIndex = position - 1;
+    if (newIndex === oldIndex) return false;
+    const moving = [...sorted];
+    const [item] = moving.splice(oldIndex, 1);
+    moving.splice(newIndex, 0, item);
+
+    const sync = window.CerimonialSync;
+    if (sync?.canEditStructure?.()) {
+      await sync.reorderAuthorities(moving.map((a) => String(a.id)));
+    } else if (item.isManual && sync?.canOperate?.()) {
+      // Compatibilidade com o modo offline existente para avulsos.
+      const previous = { order: item.order, subOrder: item.subOrder, insertedAfterOrder: item.insertedAfterOrder };
+      const before = newIndex === 0 ? null : moving[newIndex - 1];
+      const info = before
+        ? computePrecedencePosition('after_id', String(before.id), NaN, item.id)
+        : computePrecedencePosition('start', null, NaN, item.id);
+      Object.assign(item, info);
+      try {
+        if (!await sync.upsertManualAuthority(item)) {
+          throw new Error('Não foi possível salvar a movimentação.');
+        }
+      } catch (err) {
+        Object.assign(item, previous);
+        throw err;
+      }
+    } else {
+      throw new Error('Conecte-se e sincronize as pendências antes de mover autoridades importadas.');
+    }
+    state.authorities = orderedAuthorities();
+    renderCards();
+    window.CerimonialNominata.renderNominata(state);
+    window.showToast('Autoridade movida para a posição ' + position + '.', 'success');
+    return true;
+  }
+
+  window.openMoveAuthorityModal = function (id, event) {
+    if (event) { event.preventDefault(); event.stopPropagation(); }
+    const sorted = orderedAuthorities();
+    const index = sorted.findIndex((a) => String(a.id) === String(id));
+    if (index < 0) return;
+    const person = sorted[index];
+    const answer = window.prompt(
+      'Mover ' + (person.war_name || person.full_name) + '\\nNova posição (1 a ' + sorted.length + '):',
+      String(index + 1)
+    );
+    if (answer === null) return;
+    if (!/^[0-9]+$/.test(answer.trim())) {
+      window.showToast('Informe um número de posição válido.', 'warning');
+      return;
+    }
+    moveAuthorityToPosition(id, Number(answer.trim())).catch((err) =>
+      window.showToast(err.message || 'Não foi possível mover a autoridade.', 'error')
+    );
+  };
+
   window.openEditAuthorityModal = function (id, event) {
     if (event) {
       if (typeof event.stopPropagation === 'function') event.stopPropagation();
@@ -353,47 +440,39 @@
    * Executa a exclusão confirmada de uma autoridade e persiste no IndexedDB
    */
   async function confirmDeleteAuthority() {
-    const idToDelete = state.pendingDeleteAuthorityId;
-    if (idToDelete === null || typeof idToDelete === 'undefined') return;
-
-    const index = state.authorities.findIndex((a) => String(a.id) === String(idToDelete));
-    if (index === -1) {
-      state.pendingDeleteAuthorityId = null;
-      const modalDelete = document.getElementById('modal-confirm-delete');
-      if (modalDelete) modalDelete.classList.add('hidden');
-      return;
-    }
-
-    const removed = state.authorities[index];
-    state.authorities.splice(index, 1);
-    state.pendingDeleteAuthorityId = null;
-
-    // Se o modal de edição estava aberto para esta mesma autoridade, fecha-o
-    if (state.editingAuthorityId === idToDelete) {
-      closeAuthorityModal();
-    }
-
-    const modalDelete = document.getElementById('modal-confirm-delete');
-    if (modalDelete) modalDelete.classList.add('hidden');
-
+    const id = state.pendingDeleteAuthorityId;
+    if (id == null) return;
+    const item = state.authorities.find((a) => String(a.id) === String(id));
+    if (!item) return;
+    const confirmButton = document.getElementById('btn-confirm-delete');
+    if (confirmButton?.disabled) return;
+    if (confirmButton) confirmButton.disabled = true;
     try {
-      if (window.CerimonialSync && typeof window.CerimonialSync.deleteManualAuthority === 'function' && removed && removed.isManual) {
-        await window.CerimonialSync.deleteManualAuthority(idToDelete);
-      } else {
-        if (!window.CerimonialSync || !(window.CerimonialSync.canOperate && window.CerimonialSync.canOperate())) {
-          await window.CerimonialDB.deleteAuthorityFromIndexedDB(idToDelete);
+      const sync = window.CerimonialSync;
+      if (sync?.canEditStructure?.()) {
+        await sync.deleteAuthority(id);
+      } else if (item.isManual && sync?.canOperate?.()) {
+        // Avulsos continuam podendo ser excluídos offline, com fila pendente.
+        state.authorities = state.authorities.filter((a) => String(a.id) !== String(id));
+        const success = await sync.deleteManualAuthority(id);
+        if (!success) {
+          state.authorities.push(item);
+          throw new Error('Não foi possível sincronizar a exclusão.');
         }
-        await persistState();
+      } else {
+        throw new Error('Conecte-se e sincronize as pendências para excluir esta autoridade.');
       }
+      state.pendingDeleteAuthorityId = null;
+      document.getElementById('modal-confirm-delete')?.classList.add('hidden');
+      if (String(state.editingAuthorityId) === String(id)) closeAuthorityModal();
       renderCards();
       window.CerimonialNominata.renderNominata(state);
-      window.showToast(
-        `Autoridade excluída: ${removed.war_name || removed.full_name}`,
-        'warning'
-      );
+      window.showToast('Autoridade excluída: ' + (item.war_name || item.full_name), 'success');
     } catch (err) {
-      console.error('Erro ao excluir autoridade:', err);
-      window.showToast('Falha ao persistir exclusão no banco de dados local.', 'error');
+      // Releitura segura em caso de conflito: nunca excluir só da tela.
+      window.showToast(err.message || 'Falha ao excluir autoridade.', 'error');
+    } finally {
+      if (confirmButton) confirmButton.disabled = false;
     }
   }
 
@@ -567,15 +646,16 @@
         const pendingBadge = rawItem._pendingSync
           ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300" title="Salvo localmente neste dispositivo; aguardando sincronização">Local</span>`
           : '';
-        const dragHandleHtml = isManual
-          ? `<button type="button" data-drag-handle="true" data-authority-id="${item.id}" onclick="event.stopPropagation()" style="touch-action:none;" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-500 hover:bg-orange-600 text-white text-[10px] font-bold cursor-grab active:cursor-grabbing shadow-sm select-none" title="Arraste para reposicionar esta autoridade nova na ordem de precedência">⋮⋮ Arrastar</button>`
-          : '';
-        const manualActionsHtml = isManual
-          ? `<div class="flex items-center gap-1" onclick="event.stopPropagation()">
-               <button type="button" onclick="openEditAuthorityModal(this.dataset.id, event)" data-id="${item.id}" class="px-1.5 py-0.5 rounded bg-orange-100 hover:bg-orange-200 text-orange-900 text-[10px] font-semibold border border-orange-300">Editar</button>
-               <button type="button" onclick="openDeleteAuthorityModal(this.dataset.id, event)" data-id="${item.id}" class="px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] font-semibold border border-rose-200">Excluir</button>
-             </div>`
-          : '';
+        const dragHandleHtml =
+          `<button type="button" data-drag-handle="true" onclick="event.stopPropagation()" style="touch-action:none;" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 hover:bg-amber-200 text-slate-800 border border-amber-300 text-[10px] font-bold cursor-grab active:cursor-grabbing select-none" title="Arraste para mover esta autoridade">⋮⋮ Mover</button>`;
+        const actionMenuHtml = `<div class="relative" data-authority-actions onclick="event.stopPropagation()">
+            <button type="button" aria-label="Ações de ${item.war_name || item.full_name}" aria-haspopup="true" onclick="toggleAuthorityMenu(this,event)" class="w-7 h-7 flex items-center justify-center rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-black text-lg" title="Editar, mover ou excluir">⋮</button>
+            <div data-card-actions class="hidden absolute top-full right-0 mt-1 z-50 w-36 rounded-lg bg-white border border-slate-200 shadow-xl overflow-hidden text-xs">
+              <button type="button" data-id="${item.id}" onclick="openEditAuthorityModal(this.dataset.id,event)" class="block text-left w-full px-3 py-2 hover:bg-slate-100 text-slate-800">✎ Editar</button>
+              <button type="button" data-id="${item.id}" onclick="openMoveAuthorityModal(this.dataset.id,event)" class="block text-left w-full px-3 py-2 hover:bg-slate-100 text-slate-800">↕ Mover</button>
+              <button type="button" data-id="${item.id}" onclick="openDeleteAuthorityModal(this.dataset.id,event)" class="block text-left w-full px-3 py-2 hover:bg-rose-50 text-rose-700">✕ Excluir</button>
+            </div>
+          </div>`;
 
         return `
           <div 
@@ -583,7 +663,7 @@
             data-authority-id="${item.id}"
             data-authority-order="${item.order}"
             data-is-manual="${isManual ? 'true' : 'false'}"
-            class="card-tap-scale cursor-pointer select-none rounded-xl border p-3 flex flex-col justify-between transition-all duration-150 ${cardBg} relative overflow-hidden group"
+            class="card-tap-scale cursor-pointer select-none rounded-xl border p-3 flex flex-col justify-between transition-all duration-150 ${cardBg} relative overflow-visible group"
           >
             <!-- Precedence Number Badge + Status -->
             <div class="flex items-center justify-between gap-1 mb-2">
@@ -597,6 +677,7 @@
 
               <div class="flex items-center gap-1">
                 ${pendingBadge}
+                ${actionMenuHtml}
                 ${
                   isPres
                     ? `
@@ -658,7 +739,6 @@
             <!-- Registro de chegada: o cartão inteiro alterna presença -->
             <div class="mt-2.5 pt-2 border-t border-black/5 flex items-center justify-between text-[11px] gap-1">
               <span data-card-status-text class="text-slate-500 truncate">${item.checkedTime ? `Chegada: ${item.checkedTime}` : 'Toque para marcar presença'}</span>
-              ${manualActionsHtml}
             </div>
 
           </div>
@@ -1684,37 +1764,48 @@
           return;
         }
 
-        item.full_name = fullName.toUpperCase();
-        item.war_name = warName.toUpperCase();
-        item.rank_abbr = finalRankAbbr;
-        item.full_rank = finalFullRank;
-        item.cargo = cargo;
-        item.treatment = treatment;
-        item.photo = state.pendingPhotoDataUrl || '';
-
+        const updatedItem = {
+          ...item,
+          full_name: fullName.toUpperCase(),
+          war_name: warName.toUpperCase(),
+          rank_abbr: finalRankAbbr,
+          full_rank: finalFullRank,
+          cargo,
+          treatment,
+          photo: state.pendingPhotoDataUrl || ''
+        };
+        let reorderedIds = null;
         if (posChoice && posChoice !== 'keep') {
-          const orderInfo = computePrecedencePosition(
-            posChoice,
-            refAuthId,
-            rawAfterVal,
-            item.id
+          const info = computePrecedencePosition(posChoice, refAuthId, rawAfterVal, item.id);
+          Object.assign(updatedItem, info);
+          const reordered = state.authorities.map((a) =>
+            String(a.id) === String(item.id) ? updatedItem : a
           );
-          item.order = orderInfo.order;
-          item.insertedAfterOrder = orderInfo.insertedAfterOrder;
-          item.subOrder = orderInfo.subOrder;
+          reorderedIds = window.CerimonialNominata.getSortedAuthorities(reordered).map((a) => String(a.id));
         }
-
-        state.authorities = window.CerimonialNominata.getSortedAuthorities(state.authorities);
-
-        if (item.isManual && window.CerimonialSync && typeof window.CerimonialSync.upsertManualAuthority === 'function') {
-          await window.CerimonialSync.upsertManualAuthority(item);
-        } else {
-          await persistState();
+        const sync = window.CerimonialSync;
+        try {
+          if (sync?.canEditStructure?.()) {
+            await sync.updateAuthority(updatedItem, reorderedIds);
+          } else if (item.isManual && sync?.canOperate?.()) {
+            // Compatibilidade com edição offline de avulsos.
+            const original = { ...item };
+            Object.assign(item, updatedItem);
+            if (!await sync.upsertManualAuthority(item)) {
+              Object.assign(item, original);
+              throw new Error('Não foi possível salvar a autoridade avulsa.');
+            }
+          } else {
+            throw new Error('Conecte-se e sincronize as pendências antes de editar esta autoridade.');
+          }
+          state.authorities = orderedAuthorities();
+          closeAuthorityModal();
+          renderCards();
+          window.CerimonialNominata.renderNominata(state);
+          window.showToast('Autoridade atualizada: ' + updatedItem.full_name, 'success');
+        } catch (err) {
+          window.showToast(err.message || 'Não foi possível salvar a edição.', 'error');
         }
-        closeAuthorityModal();
-        renderCards();
-        window.CerimonialNominata.renderNominata(state);
-        window.showToast(`Autoridade atualizada: ${item.full_name}`);
         return;
       }
 
@@ -1965,32 +2056,21 @@
    * Reposiciona uma autoridade avulsa (nova) na ordem de precedência via arrastar e soltar
    */
   async function reorderManualAuthority(draggedId, targetId, placement) {
-    const dragged = state.authorities.find((a) => String(a.id) === String(draggedId) && a.isManual);
-    if (!dragged || String(draggedId) === String(targetId)) return;
-
-    const posChoice = placement === 'before' ? 'before_id' : 'after_id';
-    const orderInfo = computePrecedencePosition(posChoice, targetId, NaN, dragged.id);
-    dragged.order = orderInfo.order;
-    dragged.insertedAfterOrder = orderInfo.insertedAfterOrder;
-    dragged.subOrder = orderInfo.subOrder;
-
-    state.authorities = window.CerimonialNominata.getSortedAuthorities(state.authorities);
-    if (window.CerimonialSync && typeof window.CerimonialSync.upsertManualAuthority === 'function') {
-      await window.CerimonialSync.upsertManualAuthority(dragged);
-    } else {
-      await persistState();
+    const ordered = orderedAuthorities();
+    const remaining = ordered.filter((a) => String(a.id) !== String(draggedId));
+    const targetIndex = remaining.findIndex((a) => String(a.id) === String(targetId));
+    if (targetIndex < 0 || String(draggedId) === String(targetId)) return;
+    const newIndex = targetIndex + (placement === 'after' ? 1 : 0);
+    try {
+      await moveAuthorityToPosition(draggedId, newIndex + 1);
+    } catch (err) {
+      window.showToast(err.message || 'Não foi possível movimentar a autoridade.', 'error');
     }
-    renderCards();
-    window.CerimonialNominata.renderNominata(state);
-    window.showToast(
-      `Posição de ${dragged.war_name || dragged.full_name} atualizada (${formatOrderBadge(dragged)})!`,
-      'success'
-    );
   }
 
   /**
-   * Drag & Drop universal (Mouse + Toque) exclusivo para reposicionar autoridades avulsas (borda laranja).
-   * Permite clicar e arrastar em QUALQUER parte do cartão laranja (ou pela alça ⋮⋮ Arrastar no toque).
+   * Drag & Drop universal (mouse e toque) para autoridades importadas e avulsas.
+   * O arraste começa apenas na alça ⋮⋮ Mover, evitando marcação acidental de presença.
    * Cliques rápidos (< 8px de movimento) continuam alternando presença normalmente.
    */
   function setupManualDragAndDrop() {
@@ -2024,7 +2104,7 @@
     function activateDrag(dragInfo, clientX, clientY) {
       const { authId, sourceCard } = dragInfo;
       const ghost = document.createElement('div');
-      ghost.textContent = `⋮⋮ Movendo: ${(sourceCard.querySelector('.font-black')?.textContent || 'Autoridade Avulsa').trim()}`;
+      ghost.textContent = `⋮⋮ Movendo: ${(sourceCard.querySelector('.font-black')?.textContent || 'Autoridade').trim()}`;
       ghost.style.cssText =
         'position:fixed;z-index:9999;pointer-events:none;padding:8px 14px;border-radius:10px;background:#f97316;color:#fff;font-weight:700;font-size:12px;box-shadow:0 12px 28px rgba(0,0,0,0.35);border:2px solid #fff7ed;transform:translate(-50%,-50%);white-space:nowrap;';
       ghost.style.left = `${clientX}px`;
@@ -2048,13 +2128,12 @@
       const targetEl = e.target;
       if (!targetEl || !targetEl.closest) return;
 
-      // Não inicia arraste ao clicar nos botões Editar / Excluir
-      if (targetEl.closest('button') && !targetEl.closest('[data-drag-handle="true"]')) return;
-
-      const card = targetEl.closest('[data-authority-id][data-is-manual="true"]');
+      // Nunca arrastar pela área de presença nem pelos botões do menu.
+      const handle = targetEl.closest('[data-drag-handle="true"]');
+      if (!handle) return;
+      const card = handle.closest('[data-authority-id]');
       if (!card) return;
-
-      const startedFromHandle = !!targetEl.closest('[data-drag-handle="true"]');
+      const startedFromHandle = true;
       if (startedFromHandle) {
         e.preventDefault();
         e.stopPropagation();
